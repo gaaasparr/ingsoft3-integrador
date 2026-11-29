@@ -221,7 +221,7 @@ BuildAngular ┘                                                                
 | Evento | Qué corre |
 |---|---|
 | **Pull request** a `main` | Solo `BuildDotnet` + `BuildAngular` (build + tests unitarios). Son los checks obligatorios para mergear. |
-| **Push** a `main` (merge del PR) | Todo: imágenes → QA → Cypress contra QA → (aprobación) → PROD |
+| **Push** a `main` (merge del PR) | Todo: imágenes → QA → Cypress contra QA → (aprobación) → PROD. **Solo si** la variable de repositorio `AZURE_DEPLOY_ENABLED` vale `true`; si no, corre build + tests y el deploy queda *skipped*. |
 
 Puntos clave (detalle en [decisiones.md](decisiones.md)):
 - **Imágenes desde artefactos:** el build publica `drop-back`/`drop-front` y las imágenes se construyen con esos binarios, los mismos que pasaron los tests.
