@@ -235,6 +235,16 @@ Agregado: no se puede devolver dos veces el mismo préstamo (sumaría stock de m
 - **Por qué:** el código de un PR todavía no está aprobado, así que no tiene sentido publicar imágenes ni tocar QA con él. El PR solo tiene que demostrar que compila y que los tests pasan: esos son los checks obligatorios de la protección de rama (decisión 33).
 - **Qué cambié respecto a los TPs:** antes `trigger: main` corría todo en cada push y no había validación previa.
 
+### 29b. Deploy activable con una variable (`AZURE_DEPLOY_ENABLED`)
+- **Decisión:** `DockerBuildAndPush` corre solo si es un push a main **y** la variable de repositorio `AZURE_DEPLOY_ENABLED` vale `true`. Sin la variable, el job y todos los que dependen de él (QA, Cypress, PROD) quedan *skipped*, y la corrida de `main` queda en verde con build + tests unitarios.
+- **Qué pasó:** el primer merge (PR #1) disparó el pipeline completo. Los builds pasaron, pero `DockerBuildAndPush` falló en "Iniciar sesión en Azure" porque no hay `AZURE_CREDENTIALS`. Los recursos de Azure no existen por la cuota de App Service (decisión 40), así que cada push a main iba a quedar en rojo.
+- **Alternativas:**
+  - Dejarlo fallar. Es honesto, pero `main` en rojo esconde los fallos reales (un test roto se ve igual que "no hay Azure").
+  - Comentar o borrar los jobs de deploy, lo que obliga a reescribir el YAML para volver.
+  - Condicionar por la existencia del secret: GitHub no deja usar `secrets` en un `if` de job.
+- **Por qué una variable y no un secret:** no es información sensible, es un interruptor. Las variables (`vars.X`) sí se pueden usar en el `if` de un job y se ven en Settings.
+- **Cómo se vuelve al pipeline completo:** Settings → Secrets and variables → Actions → **Variables** → `AZURE_DEPLOY_ENABLED = true` (después de crear los recursos y los secrets). No se toca el YAML.
+
 ### 30. Tag de imagen = `github.sha`
 - **Decisión:** `imageTag: ${{ github.sha }}` en lugar de `latest`.
 - **Por qué:**

@@ -208,8 +208,14 @@ jobs:
   DockerBuildAndPush:
     name: DockerBuildAndPush
     needs: [BuildDotnet, BuildAngular]
-    # En un PR se corta acá: solo build + tests unitarios.
-    if: github.event_name == 'push'
+    # Corre solo si:
+    #  - es un push a main (en un PR se corta acá: solo build + tests unitarios), y
+    #  - la variable de repositorio AZURE_DEPLOY_ENABLED vale 'true'
+    #    (Settings -> Secrets and variables -> Actions -> Variables).
+    # Sin esa variable (por ejemplo, mientras no existan los recursos de Azure) este job y
+    # todos los que dependen de él quedan "skipped" y main queda en verde, en vez de
+    # fallar en el login a Azure. No es un secreto, por eso es una variable y no un secret.
+    if: github.event_name == 'push' && vars.AZURE_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     steps:
       # Para tener los Dockerfiles (en ADO los publicaba como artefactos aparte).
