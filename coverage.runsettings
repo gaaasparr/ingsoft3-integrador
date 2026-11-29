@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Configuración de la cobertura del back (coverlet, "XPlat Code Coverage").
+  Se usa pasándole este archivo a dotnet test con la opción "settings" (ver README y ci-cd.yml).
+
+  Excluye las migraciones de EF Core: es código GENERADO por `dotnet ef migrations add`,
+  no código escrito a mano. Si se cuenta, la cobertura baja artificialmente (de ~60% a ~25%)
+  y el número deja de reflejar cuánto de NUESTRA lógica está testeada.
+-->
+<RunSettings>
+  <DataCollectionRunSettings>
+    <DataCollectors>
+      <DataCollector friendlyName="XPlat Code Coverage">
+        <Configuration>
+          <Format>cobertura</Format>
+          <Exclude>[BibliotecaApi]BibliotecaApi.Migrations.*</Exclude>
+        </Configuration>
+      </DataCollector>
+    </DataCollectors>
+  </DataCollectionRunSettings>
+</RunSettings>

@@ -1,0 +1,53 @@
+# syntax=docker/dockerfile:1
+# (la línea de arriba habilita los "heredocs" <<EOF que uso más abajo)
+
+# Imagen del front.
+# NO compila Angular: copia lo que ya generó el job BuildAngular (artefacto drop-front,
+# carpeta dist/biblioteca-angular/browser), que son archivos estáticos.
+#
+# Contexto de build = la carpeta browser/ del artefacto.
+#   Pipeline: docker build -f docker/front/dockerfile <carpeta drop-front>/browser
+#   Local:    ver docker-compose.yml
+
+# nginx sirve archivos estáticos: no hace falta Node en producción.
+FROM nginx:alpine
+
+COPY . /usr/share/nginx/html
+
+# API_URL en RUNTIME (mismo mecanismo que el TP08):
+# en el build, generate-env.js dejó assets/env.js con la URL de desarrollo.
+# Al arrancar el contenedor, este script lo REESCRIBE con el valor de la variable de
+# entorno API_URL, con el mismo formato: window['env'] = { apiUrl: '...' }.
+# Así la MISMA imagen sirve para QA y PROD (solo cambia el setting del App Service).
+# La imagen oficial de nginx ejecuta al arrancar los scripts de /docker-entrypoint.d/.
+# El script está inline (heredoc) porque el contexto de build es solo el artefacto.
+COPY --chmod=755 <<'SCRIPT' /docker-entrypoint.d/40-api-url.sh
+#!/bin/sh
+set -e
+: "${API_URL:=http://localhost:5000}"
+: "${APP_VERSION:=local}"
+echo "Configurando API_URL=${API_URL} (version ${APP_VERSION})"
+cat > /usr/share/nginx/html/assets/env.js <<EOF
+window['env'] = { apiUrl: '${API_URL}', version: '${APP_VERSION}' };
+EOF
+SCRIPT
+
+# env.js no se cachea en el navegador: si cambia API_URL, el cambio se ve de inmediato.
+COPY <<'CONF' /etc/nginx/conf.d/default.conf
+server {
+    listen 80;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    location = /assets/env.js {
+        add_header Cache-Control "no-store";
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
+CONF
+
+# App Service espera el puerto 80 por defecto.
+EXPOSE 80

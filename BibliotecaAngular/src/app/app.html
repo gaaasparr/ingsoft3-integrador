@@ -1,0 +1,76 @@
+<!-- Los atributos data-cy son para los tests de Cypress (fase 4): no dependen de estilos ni textos. -->
+<main>
+  <h1>Biblioteca</h1>
+
+  @if (error()) {
+    <p class="error" data-cy="error">{{ error() }}</p>
+  }
+
+  <section>
+    <h2>Libros</h2>
+
+    <form (ngSubmit)="crearLibro()" data-cy="form-libro">
+      <input name="titulo" placeholder="Título" required [(ngModel)]="nuevoLibro.titulo" data-cy="input-titulo" />
+      <input name="autor" placeholder="Autor" required [(ngModel)]="nuevoLibro.autor" data-cy="input-autor" />
+      <input name="stock" type="number" min="0" required [(ngModel)]="nuevoLibro.stock" data-cy="input-stock" />
+      <button type="submit" data-cy="btn-crear-libro">Agregar libro</button>
+    </form>
+
+    <table data-cy="tabla-libros">
+      <thead>
+        <tr><th>Título</th><th>Autor</th><th>Stock</th></tr>
+      </thead>
+      <tbody>
+        @for (libro of libros(); track libro.id) {
+          <tr data-cy="fila-libro">
+            <td>{{ libro.titulo }}</td>
+            <td>{{ libro.autor }}</td>
+            <td data-cy="stock">{{ libro.stock }}</td>
+          </tr>
+        } @empty {
+          <tr><td colspan="3">No hay libros cargados.</td></tr>
+        }
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Préstamos</h2>
+
+    <form (ngSubmit)="prestar()" data-cy="form-prestamo">
+      <select name="libro" required [(ngModel)]="libroIdAPrestar" data-cy="select-libro">
+        <option [ngValue]="null" disabled>Elegí un libro</option>
+        @for (libro of libros(); track libro.id) {
+          <option [ngValue]="libro.id">{{ libro.titulo }} (stock {{ libro.stock }})</option>
+        }
+      </select>
+      <input name="socio" placeholder="Socio" required [(ngModel)]="socio" data-cy="input-socio" />
+      <button type="submit" data-cy="btn-prestar">Prestar</button>
+    </form>
+
+    <table data-cy="tabla-prestamos">
+      <thead>
+        <tr><th>Libro</th><th>Socio</th><th>Prestado</th><th>Devolver antes de</th><th></th></tr>
+      </thead>
+      <tbody>
+        @for (p of prestamos(); track p.id) {
+          <tr data-cy="fila-prestamo">
+            <td>{{ p.libro?.titulo }}</td>
+            <td>{{ p.socio }}</td>
+            <td>{{ p.fechaPrestamo | date: 'dd/MM/yyyy' }}</td>
+            <td>{{ p.fechaDevolucion | date: 'dd/MM/yyyy' }}</td>
+            <td>
+              @if (p.devuelto) {
+                <span data-cy="devuelto">Devuelto</span>
+              } @else {
+                <button type="button" (click)="devolver(p)" data-cy="btn-devolver">Devolver</button>
+              }
+            </td>
+          </tr>
+        } @empty {
+          <tr><td colspan="5">No hay préstamos.</td></tr>
+        }
+      </tbody>
+    </table>
+  </section>
+</main>

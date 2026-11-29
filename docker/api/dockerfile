@@ -1,0 +1,25 @@
+# Imagen de la API.
+# NO compila: copia lo que ya publicó el job BuildDotnet (artefacto drop-back).
+# Así la imagen contiene exactamente los binarios que pasaron los tests unitarios.
+#
+# Contexto de build = la carpeta del artefacto (salida de `dotnet publish`).
+#   Pipeline: docker build -f docker/api/dockerfile <carpeta drop-back>
+#   Local:    ver docker-compose.yml
+
+# Solo el runtime de ASP.NET (sin SDK): imagen más chica y con menos superficie de ataque.
+FROM mcr.microsoft.com/dotnet/aspnet:8.0
+
+WORKDIR /app
+COPY . .
+
+# .NET 8 escucha en 8080 por defecto dentro del contenedor.
+# En App Service se le indica con el setting WEBSITES_PORT=8080.
+ENV ASPNETCORE_HTTP_PORTS=8080
+EXPOSE 8080
+
+# Usuario sin privilegios que trae la imagen oficial (no correr como root).
+USER app
+
+# La connection string NO va acá: llega en runtime por la variable de entorno
+# ConnectionStrings__DefaultConnection (docker-compose o App Service).
+ENTRYPOINT ["dotnet", "BibliotecaApi.dll"]
