@@ -31,7 +31,7 @@ on:
 # Permisos mínimos del token automático (GITHUB_TOKEN).
 permissions:
   contents: read # hacer checkout del código
-  checks: write # dorny/test-reporter publica los resultados de tests como un "check"
+  checks: write # lo pide dorny/test-reporter (publica los reportes de tests)
 
 # Dos pushes seguidos a main no se pisan desplegando en QA a la vez: el segundo espera.
 # En PRs, un commit nuevo cancela la corrida vieja (ya no sirve).
@@ -72,12 +72,12 @@ jobs:
     steps:
       # ADO: - checkout: self
       - name: Descargar el código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # En ADO el agente ya traía .NET; acá se instala la versión exacta del proyecto.
       # ADO: UseDotNet@2
       - name: Instalar .NET 8
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '8.0.x'
 
@@ -101,11 +101,12 @@ jobs:
           --logger trx --results-directory TestResults
           --settings coverage.runsettings --collect:"XPlat Code Coverage"
 
-      # Publica los resultados como un "check" en GitHub (se ve en el PR y en el commit).
+      # Publica una tabla con cada test en el resumen del job (pestaña "Summary" de la corrida;
+      # dorny v3 usa use-actions-summary: true por defecto).
       # Corre aunque los tests fallen (para ver CUÁL falló), pero no cambia el resultado del job.
       # ADO: PublishTestResults@2
       - name: Publicar resultados de pruebas del back
-        uses: dorny/test-reporter@v2
+        uses: dorny/test-reporter@v3
         if: success() || failure()
         with:
           name: Tests unitarios back (xUnit)
@@ -114,7 +115,7 @@ jobs:
 
       # ADO: PublishCodeCoverageResults@2
       - name: Subir cobertura del back
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: success() || failure()
         with:
           name: coverage-back
@@ -128,7 +129,7 @@ jobs:
 
       # ADO: PublishBuildArtifacts@1 (ArtifactName: drop-back)
       - name: Publicar artefacto drop-back
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: drop-back
           path: drop-back
@@ -148,12 +149,12 @@ jobs:
       CYPRESS_INSTALL_BINARY: 0
     steps:
       - name: Descargar el código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # cache: npm guarda las descargas entre corridas (más rápido).
       # ADO: NodeTool@0 (versionSpec: '22.x')
       - name: Instalar Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22.x'
           cache: npm
@@ -172,7 +173,7 @@ jobs:
 
       # ADO: PublishTestResults@2 (testResultsFormat: JUnit)
       - name: Publicar resultados de pruebas del front
-        uses: dorny/test-reporter@v2
+        uses: dorny/test-reporter@v3
         if: success() || failure()
         with:
           name: Tests unitarios front (Karma)
@@ -181,7 +182,7 @@ jobs:
 
       # ADO: PublishCodeCoverageResults@2 (summaryFileLocation: coverage/lcov.info)
       - name: Subir cobertura del front
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: success() || failure()
         with:
           name: coverage-front
@@ -196,7 +197,7 @@ jobs:
       # Solo la carpeta browser/ (lo que sirve nginx).
       # ADO: PublishBuildArtifacts@1 (ArtifactName: drop-front)
       - name: Publicar artefacto drop-front
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: drop-front
           path: BibliotecaAngular/dist/biblioteca-angular/browser
@@ -221,18 +222,18 @@ jobs:
       # Para tener los Dockerfiles (en ADO los publicaba como artefactos aparte).
       # ADO: - checkout: self  /  PublishPipelineArtifact@1 (dockerfile-back, dockerfile-front)
       - name: Descargar el código (Dockerfiles)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # ADO: DownloadPipelineArtifact@2 (artifactName: drop-back)
       - name: Descargar artefactos de Back
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: drop-back
           path: drop-back
 
       # ADO: DownloadPipelineArtifact@2 (artifactName: drop-front)
       - name: Descargar artefactos de Frontend
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: drop-front
           path: drop-front
@@ -244,7 +245,7 @@ jobs:
       # Login a Azure con el service principal guardado en el secret AZURE_CREDENTIALS.
       # ADO: azureSubscription: '$(ConnectedServiceName)'  (Service Connection)
       - name: Iniciar sesión en Azure
-        uses: azure/login@v2
+        uses: azure/login@v3
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 
@@ -284,7 +285,7 @@ jobs:
       url: https://${{ env.WebAppFrontNameContainersQA }}.azurewebsites.net
     steps:
       - name: Iniciar sesión en Azure
-        uses: azure/login@v2
+        uses: azure/login@v3
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 
@@ -367,10 +368,10 @@ jobs:
         working-directory: ${{ env.frontPath }}
     steps:
       - name: Descargar el código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Instalar Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22.x'
           cache: npm
@@ -394,7 +395,7 @@ jobs:
 
       # ADO: PublishTestResults@2 (testResultsFiles: cypress/results/*.xml)
       - name: Publicar resultados de Cypress
-        uses: dorny/test-reporter@v2
+        uses: dorny/test-reporter@v3
         if: success() || failure()
         with:
           name: Tests de integración (Cypress, QA)
@@ -403,7 +404,7 @@ jobs:
 
       # Si algo falla, Cypress saca capturas: se suben para ver qué mostraba la pantalla.
       - name: Subir capturas de Cypress (si fallaron tests)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: cypress-screenshots
@@ -427,7 +428,7 @@ jobs:
       url: https://${{ env.WebAppFrontNameContainersPROD }}.azurewebsites.net
     steps:
       - name: Iniciar sesión en Azure
-        uses: azure/login@v2
+        uses: azure/login@v3
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 

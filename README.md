@@ -226,7 +226,7 @@ BuildAngular ┘                                                                
 Puntos clave (detalle en [decisiones.md](decisiones.md)):
 - **Imágenes desde artefactos:** el build publica `drop-back`/`drop-front` y las imágenes se construyen con esos binarios, los mismos que pasaron los tests.
 - **Tag = `github.sha`**, no `latest`: PROD recibe exactamente la imagen que se probó en QA.
-- **Sin `continue-on-error`:** un test que falla corta el pipeline. Los reportes se publican con `dorny/test-reporter` y la cobertura se sube como artefacto.
+- **Sin `continue-on-error`:** un test que falla corta el pipeline. Los reportes se publican con `dorny/test-reporter` en el resumen de cada job (pestaña *Summary* de la corrida) y la cobertura se sube como artefacto.
 - **Antes de Cypress, el pipeline espera** a que QA responda con el commit nuevo (`/api/version` y `assets/env.js`), para no testear la versión anterior.
 - **PROD** depende de `IntegrationTests`, usa el environment `production` con required reviewers y tiene su propia base.
 - **Cero secretos en el repo:** `AZURE_CREDENTIALS`, `CNN_STRING_QA` y `CNN_STRING_PROD` van en GitHub Secrets.
