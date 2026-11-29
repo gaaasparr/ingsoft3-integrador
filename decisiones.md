@@ -289,6 +289,23 @@ Agregado: no se puede devolver dos veces el mismo préstamo (sumaría stock de m
 - **Alternativas:** un `sleep` fijo (puede ser poco o demasiado), o mirar si responde HTTP 200 (lo responde también la versión vieja).
 - **Costo:** un endpoint de 2 líneas y un campo más en `env.js`. El mecanismo del TP08 queda igual: el campo `version` la app no lo usa.
 
+### 35b. Tests de integración en el pipeline sin Azure (`IntegrationTestsLocal`)
+- **Problema:** sin recursos de Azure (decisión 40), el deploy está desactivado (decisión 29b). Así, el pipeline nunca corría los tests de integración: Cypress solo estaba pensado contra QA.
+- **Decisión:** un job `IntegrationTestsLocal` que, en un push a main y **solo mientras `AZURE_DEPLOY_ENABLED` no sea `true`**, levanta dentro del runner de GitHub el mismo stack que uso en local y corre Cypress contra él:
+  1. Descarga `drop-back` y `drop-front` a las mismas rutas que usa `docker-compose.yml`.
+  2. `docker compose up -d --build --wait`: SQL Server + API + front, con **los mismos Dockerfiles** del deploy.
+  3. `npx cypress run` contra `http://localhost:8080` y reporte en el Summary (dorny).
+  4. Si falla, sube las capturas de Cypress y muestra los logs de los contenedores.
+- **El secreto:** la contraseña de SQL Server es el GitHub Secret **`MSSQL_SA_PASSWORD`**. El job la pasa como variable de entorno y `docker compose` la toma de ahí (en mi PC la toma de `.env`, que no se versiona). No está en ningún archivo del repo, y si apareciera en el log, GitHub la enmascara (`***`). Si el secret falta, el job falla con un mensaje claro.
+- **Verificado en local:** simulé el job pasando la contraseña **solo** por variable de entorno (con `--env-file` vacío, para que no use `.env`). SQL quedó sano, la API se conectó y Cypress dio 5/5.
+- **Alternativas:**
+  - Correr el workflow en mi PC con `act`: es otra herramienta, y no se parece del todo al runner real.
+  - `services:` de GitHub Actions para SQL Server, con la API y el front levantados en el runner sin Docker: es otra forma de levantar todo distinta a la de local, así que lo que pruebo no sería lo mismo.
+  - No correr integración en el pipeline: el pipeline quedaría sin la mitad de los tests.
+- **Por qué:** con docker-compose, el pipeline prueba **exactamente** lo que corro en local (mismas imágenes, mismo compose), es gratis (repo público, runner descartable) y deja el pipeline completo: build → tests unitarios → imágenes → stack → tests de integración.
+- **Qué no cambia:** los PR siguen corriendo solo build + tests unitarios (decisión 29). Si se activa Azure, este job se saltea y vuelve el camino original (QA → `IntegrationTests` → aprobación → PROD).
+- **Diferencia con CLAUDE.md:** es un job que no estaba en mi pipeline de ADO. Lo agrego como adaptación porque no hay Azure, no como reemplazo.
+
 ### 36. Despliegue: el pipeline actualiza, no crea
 - **Decisión:** los App Services, el plan, el ACR y las bases se crean **una vez** con los comandos `az` de la fase 6. El pipeline solo cambia la imagen (`az webapp config container set`) y los app settings (`az webapp config appsettings set`).
 - **Alternativas:** el "si no existe, crealo" del pipeline viejo (`az webapp create ... nginx`).
