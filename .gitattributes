@@ -1,0 +1,8 @@
+# Saltos de línea.
+# En Windows, Git puede convertir LF -> CRLF al hacer checkout. En los archivos que se
+# ejecutan DENTRO de contenedores Linux eso rompe todo: el script inline del Dockerfile del
+# front quedaría con "#!/bin/sh\r" y nginx no arrancaría. Por eso se fuerzan a LF siempre.
+docker/**            text eol=lf
+*.sh                 text eol=lf
+docker-compose.yml   text eol=lf
+.github/**           text eol=lf

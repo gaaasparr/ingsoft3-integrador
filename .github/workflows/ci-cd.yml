@@ -1,0 +1,478 @@
+# =====================================================================================
+# CI/CD de Biblioteca (GitHub Actions)
+# Misma estructura y vocabulario que mi pipeline de Azure DevOps (referencia/azure-pipelines.yml):
+#   BuildDotnet + BuildAngular -> DockerBuildAndPush -> DeployImagesToAppServiceQA
+#   -> IntegrationTests -> DeployImagesToAppServicePROD (con aprobación manual)
+#
+# Cada step tiene su equivalente en Azure DevOps con el prefijo "ADO:".
+# Equivalencias generales:
+#   stage/job de ADO       -> job de GitHub Actions
+#   dependsOn              -> needs
+#   variables:             -> env:
+#   $(variable)            -> $variable (en bash) o ${{ env.variable }} (en YAML)
+#   Service Connection     -> secret AZURE_CREDENTIALS + azure/login
+#   Variables secretas     -> GitHub Secrets (${{ secrets.X }})
+#   environment Production -> environment "production" con required reviewers
+# =====================================================================================
+
+name: CI-CD Biblioteca
+
+# ---------- Disparadores ----------
+# ADO: trigger: - main   (antes era solo push; ahora se distingue PR de push)
+on:
+  # PR hacia main: SOLO build + tests unitarios. Es el "check" que exige la protección
+  # de la rama para poder mergear. No se despliega nada: el código todavía no se aprobó.
+  pull_request:
+    branches: [main]
+  # Push a main (= merge de un PR aprobado): pipeline COMPLETO hasta PROD.
+  push:
+    branches: [main]
+
+# Permisos mínimos del token automático (GITHUB_TOKEN).
+permissions:
+  contents: read # hacer checkout del código
+  checks: write # dorny/test-reporter publica los resultados de tests como un "check"
+
+# Dos pushes seguidos a main no se pisan desplegando en QA a la vez: el segundo espera.
+# En PRs, un commit nuevo cancela la corrida vieja (ya no sirve).
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# ---------- Variables (mismos nombres que en azure-pipelines.yml) ----------
+# ADO: variables:
+# Acá NO hay secretos: las connection strings y las credenciales están en GitHub Secrets.
+env:
+  solution: 'Biblioteca.sln'
+  buildConfiguration: 'Release'
+  acrLoginServer: 'gasparbibliotecaacr.azurecr.io'
+  acrName: 'gasparbibliotecaacr'
+  backImageName: 'biblioteca-api'
+  frontImageName: 'biblioteca-front'
+  ResourceGroupName: 'GasparUCC-Integrador'
+  AppServicePlanLinux: 'LinuxAppPlan01'
+  WebAppApiNameContainersQA: 'gr-biblioteca-api-qa'
+  WebAppFrontNameContainersQA: 'gr-biblioteca-front-qa'
+  # Corregido: en el pipeline viejo la API de PROD se llamaba igual que el front de PROD.
+  WebAppApiNameContainersPROD: 'gr-biblioteca-api-prod'
+  WebAppFrontNameContainersPROD: 'gr-biblioteca-front-prod'
+  frontPath: './BibliotecaAngular'
+  # Tag de las imágenes = commit que se está desplegando (no "latest"):
+  # se sabe exactamente qué código corre en cada ambiente y PROD recibe la MISMA imagen que QA.
+  imageTag: ${{ github.sha }}
+
+jobs:
+  # ===================================================================================
+  # BUILD Y TESTS UNITARIOS DEL BACK
+  # ADO: stage BuildAndTest -> job BuildDotnet
+  # ===================================================================================
+  BuildDotnet:
+    name: BuildDotnet
+    runs-on: ubuntu-latest # ADO: pool: vmImage: 'windows-latest' (ahora todo en Linux)
+    steps:
+      # ADO: - checkout: self
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      # En ADO el agente ya traía .NET; acá se instala la versión exacta del proyecto.
+      # ADO: UseDotNet@2
+      - name: Instalar .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      # ADO: DotNetCoreCLI@2 (command: restore)
+      - name: Restaurar paquetes NuGet
+        run: dotnet restore $solution
+
+      # Se compila UNA vez; test y publish reutilizan este build (--no-build).
+      # ADO: DotNetCoreCLI@2 (command: build)
+      - name: Compilar la solución
+        run: dotnet build $solution --configuration $buildConfiguration --no-restore
+
+      # Sin continueOnError: si un test falla, el step falla y el pipeline se corta acá.
+      # --logger trx: archivo de resultados que lee dorny/test-reporter.
+      # --collect "XPlat Code Coverage": cobertura en formato Cobertura (coverlet).
+      # --settings coverage.runsettings: excluye las migraciones de EF (código generado).
+      # ADO: DotNetCoreCLI@2 (command: test, arguments: --collect:"XPlat Code Coverage")
+      - name: Ejecutar pruebas unitarias de la API
+        run: >
+          dotnet test $solution --configuration $buildConfiguration --no-build
+          --logger trx --results-directory TestResults
+          --settings coverage.runsettings --collect:"XPlat Code Coverage"
+
+      # Publica los resultados como un "check" en GitHub (se ve en el PR y en el commit).
+      # Corre aunque los tests fallen (para ver CUÁL falló), pero no cambia el resultado del job.
+      # ADO: PublishTestResults@2
+      - name: Publicar resultados de pruebas del back
+        uses: dorny/test-reporter@v2
+        if: success() || failure()
+        with:
+          name: Tests unitarios back (xUnit)
+          path: TestResults/*.trx
+          reporter: dotnet-trx
+
+      # ADO: PublishCodeCoverageResults@2
+      - name: Subir cobertura del back
+        uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: coverage-back
+          path: TestResults/**/coverage.cobertura.xml
+
+      # Salida lista para la imagen Docker (sin zip: upload-artifact ya comprime,
+      # así nos ahorramos el paso de descomprimir que en el TP hizo falta con ExtractFiles@1).
+      # ADO: DotNetCoreCLI@2 (command: publish)
+      - name: Publicar la API
+        run: dotnet publish BibliotecaApi/BibliotecaApi.csproj --configuration $buildConfiguration --no-build --output drop-back
+
+      # ADO: PublishBuildArtifacts@1 (ArtifactName: drop-back)
+      - name: Publicar artefacto drop-back
+        uses: actions/upload-artifact@v4
+        with:
+          name: drop-back
+          path: drop-back
+
+  # ===================================================================================
+  # BUILD Y TESTS UNITARIOS DEL FRONT
+  # ADO: stage BuildAndTest -> job BuildAngular  (corre EN PARALELO con BuildDotnet)
+  # ===================================================================================
+  BuildAngular:
+    name: BuildAngular
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ env.frontPath }} # ADO: workingDirectory: $(frontPath)
+    env:
+      # Cypress está en devDependencies pero acá no se usa: no bajar su binario (~500 MB).
+      CYPRESS_INSTALL_BINARY: 0
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      # cache: npm guarda las descargas entre corridas (más rápido).
+      # ADO: NodeTool@0 (versionSpec: '22.x')
+      - name: Instalar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: npm
+          cache-dependency-path: BibliotecaAngular/package-lock.json
+
+      # npm ci (y no npm install): instala EXACTAMENTE lo del package-lock.json.
+      # ADO: script: npm install
+      - name: Instalar dependencias
+        run: npm ci
+
+      # test:ci = ng test --watch=false --browsers=ChromeHeadless --coverage
+      # Sin continueOnError (en el pipeline viejo estaba en true): si falla, se corta todo.
+      # ADO: script: npx ng test ... --code-coverage
+      - name: Ejecutar pruebas unitarias del front
+        run: npm run test:ci
+
+      # ADO: PublishTestResults@2 (testResultsFormat: JUnit)
+      - name: Publicar resultados de pruebas del front
+        uses: dorny/test-reporter@v2
+        if: success() || failure()
+        with:
+          name: Tests unitarios front (Karma)
+          path: BibliotecaAngular/test-results/test-results.xml
+          reporter: java-junit
+
+      # ADO: PublishCodeCoverageResults@2 (summaryFileLocation: coverage/lcov.info)
+      - name: Subir cobertura del front
+        uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: coverage-front
+          path: BibliotecaAngular/coverage/
+
+      # npm run build = generate-env.js + ng build. El env.js que queda adentro es el de
+      # desarrollo; en cada App Service nginx lo reescribe al arrancar con su API_URL.
+      # ADO: script: npm run build
+      - name: Compilar el proyecto Angular
+        run: npm run build
+
+      # Solo la carpeta browser/ (lo que sirve nginx).
+      # ADO: PublishBuildArtifacts@1 (ArtifactName: drop-front)
+      - name: Publicar artefacto drop-front
+        uses: actions/upload-artifact@v4
+        with:
+          name: drop-front
+          path: BibliotecaAngular/dist/biblioteca-angular/browser
+
+  # ===================================================================================
+  # CONSTRUIR IMÁGENES A PARTIR DE LOS ARTEFACTOS Y SUBIRLAS A ACR
+  # ADO: stage DockerBuildAndPush (dependsOn: BuildAndTest)
+  # ===================================================================================
+  DockerBuildAndPush:
+    name: DockerBuildAndPush
+    needs: [BuildDotnet, BuildAngular]
+    # En un PR se corta acá: solo build + tests unitarios.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      # Para tener los Dockerfiles (en ADO los publicaba como artefactos aparte).
+      # ADO: - checkout: self  /  PublishPipelineArtifact@1 (dockerfile-back, dockerfile-front)
+      - name: Descargar el código (Dockerfiles)
+        uses: actions/checkout@v4
+
+      # ADO: DownloadPipelineArtifact@2 (artifactName: drop-back)
+      - name: Descargar artefactos de Back
+        uses: actions/download-artifact@v4
+        with:
+          name: drop-back
+          path: drop-back
+
+      # ADO: DownloadPipelineArtifact@2 (artifactName: drop-front)
+      - name: Descargar artefactos de Frontend
+        uses: actions/download-artifact@v4
+        with:
+          name: drop-front
+          path: drop-front
+
+      # ADO: script: ls -la $(Pipeline.Workspace)/drop-back
+      - name: Verificar archivos publicados
+        run: ls -la drop-back drop-front
+
+      # Login a Azure con el service principal guardado en el secret AZURE_CREDENTIALS.
+      # ADO: azureSubscription: '$(ConnectedServiceName)'  (Service Connection)
+      - name: Iniciar sesión en Azure
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      # ADO: AzureCLI@2 (az acr login --name $(acrLoginServer))
+      - name: Iniciar sesión en Azure Container Registry (ACR)
+        run: az acr login --name $acrName
+
+      # Contexto = carpeta del artefacto: la imagen tiene los MISMOS binarios testeados.
+      # ADO: Docker@2 (command: build, buildContext: drop-back, tags: latest)
+      - name: Construir imagen Docker para Back
+        run: docker build -f docker/api/dockerfile -t $acrLoginServer/$backImageName:$imageTag drop-back
+
+      # ADO: Docker@2 (command: push)
+      - name: Subir imagen Docker de Back a ACR
+        run: docker push $acrLoginServer/$backImageName:$imageTag
+
+      # ADO: Docker@2 (command: build, buildContext: drop-front/.../browser)
+      - name: Construir imagen Docker para Front
+        run: docker build -f docker/front/dockerfile -t $acrLoginServer/$frontImageName:$imageTag drop-front
+
+      # ADO: Docker@2 (command: push)
+      - name: Subir imagen Docker de Front a ACR
+        run: docker push $acrLoginServer/$frontImageName:$imageTag
+
+  # ===================================================================================
+  # DEPLOY A QA (App Service)
+  # ADO: stage DeployImagesToAppServiceQA
+  # Los App Services ya existen (se crean una vez con los comandos az de la fase 6):
+  # acá solo se les cambia la imagen y la configuración.
+  # ===================================================================================
+  DeployImagesToAppServiceQA:
+    name: DeployImagesToAppServiceQA
+    needs: DockerBuildAndPush
+    runs-on: ubuntu-latest
+    environment:
+      name: qa # sin aprobación: solo para ver en GitHub qué versión está en QA
+      url: https://${{ env.WebAppFrontNameContainersQA }}.azurewebsites.net
+    steps:
+      - name: Iniciar sesión en Azure
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      # Imagen nueva + configuración. La connection string viene de un secret (GitHub la
+      # oculta en los logs) y --output none evita imprimir la configuración resultante.
+      # El App Service baja la imagen de ACR con su identidad administrada (sin contraseñas).
+      # ADO: AzureCLI@2 (az webapp config container set + az webapp config appsettings set)
+      - name: Desplegar imagen de API en App Service (QA)
+        env:
+          CNN_STRING: ${{ secrets.CNN_STRING_QA }}
+        run: |
+          az webapp config container set \
+            --resource-group $ResourceGroupName --name $WebAppApiNameContainersQA \
+            --container-image-name $acrLoginServer/$backImageName:$imageTag \
+            --container-registry-url https://$acrLoginServer \
+            --output none
+
+          # WEBSITES_PORT: el contenedor de .NET 8 escucha en 8080.
+          # CorsAllowedOrigins: solo el front de QA puede llamar a la API de QA.
+          # APP_VERSION: lo devuelve /api/version (ver el step "Esperar ...").
+          az webapp config appsettings set \
+            --resource-group $ResourceGroupName --name $WebAppApiNameContainersQA \
+            --settings \
+              WEBSITES_PORT=8080 \
+              ConnectionStrings__DefaultConnection="$CNN_STRING" \
+              CorsAllowedOrigins="https://$WebAppFrontNameContainersQA.azurewebsites.net" \
+              APP_VERSION=$imageTag \
+            --output none
+
+      # ADO: AzureCLI@2 (az webapp config container set + appsettings API_URL)
+      - name: Desplegar imagen de Front en App Service (QA)
+        run: |
+          az webapp config container set \
+            --resource-group $ResourceGroupName --name $WebAppFrontNameContainersQA \
+            --container-image-name $acrLoginServer/$frontImageName:$imageTag \
+            --container-registry-url https://$acrLoginServer \
+            --output none
+
+          # API_URL: nginx la escribe en assets/env.js al arrancar (mecanismo del TP08).
+          az webapp config appsettings set \
+            --resource-group $ResourceGroupName --name $WebAppFrontNameContainersQA \
+            --settings \
+              API_URL="https://$WebAppApiNameContainersQA.azurewebsites.net" \
+              APP_VERSION=$imageTag \
+            --output none
+
+      # App Service reinicia el contenedor en segundo plano: el comando az termina ANTES de
+      # que la versión nueva esté corriendo. Si Cypress arrancara ya, podría testear la
+      # versión vieja y dar un falso OK. Por eso se espera a que /api/version devuelva este
+      # commit (máx. 10 min; incluye el tiempo de bajar la imagen y aplicar migraciones).
+      # ADO: (no existía; en el TP se testeaba sin esperar)
+      - name: Esperar a que la API de QA corra la versión nueva
+        run: |
+          url="https://$WebAppApiNameContainersQA.azurewebsites.net/api/version"
+          for i in $(seq 1 60); do
+            if curl -fsS "$url" | grep -q "$imageTag"; then echo "API QA en $imageTag"; exit 0; fi
+            echo "Intento $i: todavía no..."; sleep 10
+          done
+          echo "La API de QA no levantó la versión $imageTag"; exit 1
+
+      - name: Esperar a que el Front de QA corra la versión nueva
+        run: |
+          url="https://$WebAppFrontNameContainersQA.azurewebsites.net/assets/env.js"
+          for i in $(seq 1 60); do
+            if curl -fsS "$url" | grep -q "$imageTag"; then echo "Front QA en $imageTag"; exit 0; fi
+            echo "Intento $i: todavía no..."; sleep 10
+          done
+          echo "El front de QA no levantó la versión $imageTag"; exit 1
+
+  # ===================================================================================
+  # TESTS DE INTEGRACIÓN CONTRA QA (Cypress)
+  # ADO: stage IntegrationTests
+  # ===================================================================================
+  IntegrationTests:
+    name: IntegrationTests
+    needs: DeployImagesToAppServiceQA
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ env.frontPath }}
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Instalar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: npm
+          cache-dependency-path: BibliotecaAngular/package-lock.json
+
+      # Cypress ya está en devDependencies: no hace falta instalarlo a mano como en el TP.
+      # "cypress install" baja el binario si npm no lo hizo.
+      # ADO: script: npm install --legacy-peer-deps / npm install cypress --save-dev ...
+      - name: Instalar dependencias y Cypress
+        run: |
+          npm ci
+          npx cypress install
+
+      # baseUrl = front de QA. Sin continueOnError (en el TP estaba en true):
+      # si un test de integración falla, NO se despliega a PROD.
+      # ADO: script: npx cypress run --config-file cypress.config.ts --env baseUrl=$(baseUrl)
+      - name: Ejecutar pruebas de integración (Cypress) contra QA
+        run: >
+          npx cypress run --browser chrome
+          --env baseUrl=https://$WebAppFrontNameContainersQA.azurewebsites.net
+
+      # ADO: PublishTestResults@2 (testResultsFiles: cypress/results/*.xml)
+      - name: Publicar resultados de Cypress
+        uses: dorny/test-reporter@v2
+        if: success() || failure()
+        with:
+          name: Tests de integración (Cypress, QA)
+          path: BibliotecaAngular/cypress/results/*.xml
+          reporter: java-junit
+
+      # Si algo falla, Cypress saca capturas: se suben para ver qué mostraba la pantalla.
+      - name: Subir capturas de Cypress (si fallaron tests)
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: cypress-screenshots
+          path: BibliotecaAngular/cypress/screenshots
+
+  # ===================================================================================
+  # DEPLOY A PROD (App Service) - con aprobación manual
+  # ADO: stage DeployImagesToAppServicePROD (deployment, environment: 'Production')
+  # ===================================================================================
+  DeployImagesToAppServicePROD:
+    name: DeployImagesToAppServicePROD
+    # Corregido: en el pipeline viejo PROD dependía solo del deploy a QA.
+    # Ahora depende de IntegrationTests: si Cypress falla en QA, PROD no se toca.
+    needs: IntegrationTests
+    runs-on: ubuntu-latest
+    # El environment "production" tiene "required reviewers": el job queda en pausa
+    # hasta que alguien lo aprueba en GitHub. Sus secrets (CNN_STRING_PROD) solo se
+    # entregan DESPUÉS de la aprobación.
+    environment:
+      name: production
+      url: https://${{ env.WebAppFrontNameContainersPROD }}.azurewebsites.net
+    steps:
+      - name: Iniciar sesión en Azure
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      # MISMA imagen (mismo tag = mismo commit) que pasó por QA: no se reconstruye nada.
+      # Base de datos de PROD separada de la de QA (secret distinto).
+      # ADO: AzureCLI@2 (az webapp config container set + appsettings, PROD)
+      - name: Desplegar imagen de API en App Service (PROD)
+        env:
+          CNN_STRING: ${{ secrets.CNN_STRING_PROD }}
+        run: |
+          az webapp config container set \
+            --resource-group $ResourceGroupName --name $WebAppApiNameContainersPROD \
+            --container-image-name $acrLoginServer/$backImageName:$imageTag \
+            --container-registry-url https://$acrLoginServer \
+            --output none
+
+          az webapp config appsettings set \
+            --resource-group $ResourceGroupName --name $WebAppApiNameContainersPROD \
+            --settings \
+              WEBSITES_PORT=8080 \
+              ConnectionStrings__DefaultConnection="$CNN_STRING" \
+              CorsAllowedOrigins="https://$WebAppFrontNameContainersPROD.azurewebsites.net" \
+              APP_VERSION=$imageTag \
+            --output none
+
+      # ADO: AzureCLI@2 (az webapp config container set + appsettings API_URL_PROD)
+      - name: Desplegar imagen de Front en App Service (PROD)
+        run: |
+          az webapp config container set \
+            --resource-group $ResourceGroupName --name $WebAppFrontNameContainersPROD \
+            --container-image-name $acrLoginServer/$frontImageName:$imageTag \
+            --container-registry-url https://$acrLoginServer \
+            --output none
+
+          az webapp config appsettings set \
+            --resource-group $ResourceGroupName --name $WebAppFrontNameContainersPROD \
+            --settings \
+              API_URL="https://$WebAppApiNameContainersPROD.azurewebsites.net" \
+              APP_VERSION=$imageTag \
+            --output none
+
+      # Verificación final (smoke test): PROD levantó la versión aprobada.
+      # En PROD no se corre Cypress: crearía datos de prueba en la base real.
+      - name: Verificar que PROD corra la versión nueva
+        run: |
+          api="https://$WebAppApiNameContainersPROD.azurewebsites.net/api/version"
+          front="https://$WebAppFrontNameContainersPROD.azurewebsites.net/assets/env.js"
+          for i in $(seq 1 60); do
+            if curl -fsS "$api" | grep -q "$imageTag" && curl -fsS "$front" | grep -q "$imageTag"; then
+              echo "PROD en $imageTag"; exit 0
+            fi
+            echo "Intento $i: todavía no..."; sleep 10
+          done
+          echo "PROD no levantó la versión $imageTag"; exit 1
