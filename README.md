@@ -221,7 +221,8 @@ BuildAngular ┘                                                                
 | Evento | Qué corre |
 |---|---|
 | **Pull request** a `main` | Solo `BuildDotnet` + `BuildAngular` (build + tests unitarios). Son los checks obligatorios para mergear. |
-| **Push** a `main` (merge del PR) | Todo: imágenes → QA → Cypress contra QA → (aprobación) → PROD. **Solo si** la variable de repositorio `AZURE_DEPLOY_ENABLED` vale `true`; si no, corre build + tests y el deploy queda *skipped*. |
+| **Push** a `main`, con `AZURE_DEPLOY_ENABLED=true` | Todo: imágenes → QA → Cypress contra QA → (aprobación) → PROD |
+| **Push** a `main`, sin esa variable (hoy) | Build + tests unitarios + **`IntegrationTestsLocal`**: levanta SQL Server, API y front con docker-compose dentro del runner y corre Cypress. La contraseña de SQL sale del secret `MSSQL_SA_PASSWORD`. |
 
 Puntos clave (detalle en [decisiones.md](decisiones.md)):
 - **Imágenes desde artefactos:** el build publica `drop-back`/`drop-front` y las imágenes se construyen con esos binarios, los mismos que pasaron los tests.

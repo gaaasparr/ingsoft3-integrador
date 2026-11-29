@@ -411,6 +411,100 @@ jobs:
           path: BibliotecaAngular/cypress/screenshots
 
   # ===================================================================================
+  # TESTS DE INTEGRACIÓN SIN AZURE (docker-compose dentro del runner)
+  # No existía en ADO: es la alternativa mientras no haya recursos en Azure (decisión 35b).
+  # Hace en el runner lo mismo que .\levantar.ps1 en mi PC: con los artefactos del build
+  # levanta SQL Server + API + front con el MISMO docker-compose.yml y los MISMOS
+  # Dockerfiles, y corre Cypress contra ese stack. Al terminar, el runner se descarta.
+  # ===================================================================================
+  IntegrationTestsLocal:
+    name: IntegrationTestsLocal
+    needs: [BuildDotnet, BuildAngular]
+    # Solo en push a main (los PR siguen siendo build + tests unitarios) y solo cuando el
+    # deploy a Azure está desactivado. Con AZURE_DEPLOY_ENABLED='true' corre el camino
+    # original (QA en Azure -> IntegrationTests -> PROD) y este job se saltea.
+    if: github.event_name == 'push' && vars.AZURE_DEPLOY_ENABLED != 'true'
+    runs-on: ubuntu-latest
+    env:
+      # La contraseña de SQL Server sale de un GitHub Secret: no está en el repo y GitHub
+      # la enmascara (***) si llegara a aparecer en el log. docker compose la toma de esta
+      # variable de entorno (en mi PC la toma del archivo .env).
+      MSSQL_SA_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD }}
+    steps:
+      - name: Descargar el código (docker-compose, Dockerfiles, Cypress)
+        uses: actions/checkout@v7
+
+      # Mismas rutas que usa docker-compose.yml como contexto de build
+      # (las mismas que genera .\levantar.ps1 en local).
+      # ADO: DownloadPipelineArtifact@2 (drop-back)
+      - name: Descargar artefactos de Back
+        uses: actions/download-artifact@v8
+        with:
+          name: drop-back
+          path: artifacts/drop-back
+
+      # ADO: DownloadPipelineArtifact@2 (drop-front)
+      - name: Descargar artefactos de Frontend
+        uses: actions/download-artifact@v8
+        with:
+          name: drop-front
+          path: BibliotecaAngular/dist/biblioteca-angular/browser
+
+      # Falla con un mensaje claro si falta el secret (en vez de un error raro de SQL Server).
+      - name: Verificar que exista el secret MSSQL_SA_PASSWORD
+        run: |
+          if [ -z "$MSSQL_SA_PASSWORD" ]; then
+            echo "::error::Falta el secret MSSQL_SA_PASSWORD (Settings -> Secrets and variables -> Actions)"
+            exit 1
+          fi
+
+      # --wait: espera a que SQL Server esté sano (healthcheck) y la API y el front arriba.
+      # La API aplica las migraciones al arrancar.
+      - name: Levantar SQL Server, API y front (docker compose)
+        run: docker compose up -d --build --wait --wait-timeout 300
+
+      - name: Instalar Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22.x'
+          cache: npm
+          cache-dependency-path: BibliotecaAngular/package-lock.json
+
+      - name: Instalar dependencias y Cypress
+        working-directory: ${{ env.frontPath }}
+        run: |
+          npm ci
+          npx cypress install
+
+      # baseUrl por defecto de cypress.config.ts = http://localhost:8080 (el front de compose).
+      # Sin continue-on-error: si un test de integración falla, el job falla.
+      # ADO: script: npx cypress run ...
+      - name: Ejecutar pruebas de integración (Cypress) contra el stack local
+        working-directory: ${{ env.frontPath }}
+        run: npx cypress run --browser chrome --env baseUrl=http://localhost:8080
+
+      # ADO: PublishTestResults@2
+      - name: Publicar resultados de Cypress
+        uses: dorny/test-reporter@v3
+        if: success() || failure()
+        with:
+          name: Tests de integración (Cypress, docker-compose)
+          path: BibliotecaAngular/cypress/results/*.xml
+          reporter: java-junit
+
+      - name: Subir capturas de Cypress (si fallaron tests)
+        uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: cypress-screenshots-local
+          path: BibliotecaAngular/cypress/screenshots
+
+      # Si algo falla, los logs de los contenedores dicen por qué (ej: la API no conectó a SQL).
+      - name: Logs de los contenedores (si algo falló)
+        if: failure()
+        run: docker compose logs --no-color --tail 100
+
+  # ===================================================================================
   # DEPLOY A PROD (App Service) - con aprobación manual
   # ADO: stage DeployImagesToAppServicePROD (deployment, environment: 'Production')
   # ===================================================================================

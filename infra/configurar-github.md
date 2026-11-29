@@ -59,6 +59,13 @@ GitHub → repo → **Settings → Secrets and variables → Actions → New rep
 |---|---|---|
 | `AZURE_CREDENTIALS` | JSON que imprime `az ad sp create-for-rbac --json-auth` (el script lo copia al portapapeles) | `azure/login` en DockerBuildAndPush, deploy QA y PROD |
 | `CNN_STRING_QA` | connection string de la base `biblioteca-qa` | deploy QA |
+| `MSSQL_SA_PASSWORD` | contraseña para el SQL Server descartable del job `IntegrationTestsLocal` (8+ caracteres con mayúsculas, minúsculas, números y un símbolo) | `IntegrationTestsLocal` (funciona **sin Azure**) |
+
+`MSSQL_SA_PASSWORD` es el único secret que hace falta mientras no haya Azure. Para generar una contraseña válida y copiarla al portapapeles sin que quede en pantalla:
+
+```powershell
+Set-Clipboard ('Ci_' + [guid]::NewGuid().ToString('N').Substring(0, 16) + 'Aa1!')
+```
 
 ### Variable que activa el deploy
 
@@ -66,7 +73,7 @@ Pestaña **Variables** (al lado de Secrets) → **New repository variable**:
 
 | Nombre | Valor | Para qué |
 |---|---|---|
-| `AZURE_DEPLOY_ENABLED` | `true` | Sin esta variable, los pushes a `main` solo hacen build + tests y saltean todo lo de Azure. Crearla **recién** cuando existan los recursos y los secrets. |
+| `AZURE_DEPLOY_ENABLED` | `true` | Sin esta variable, los pushes a `main` hacen build + tests unitarios + `IntegrationTestsLocal` (docker-compose) y saltean todo lo de Azure. Crearla **recién** cuando existan los recursos y los secrets. |
 
 ## B. Environments
 
