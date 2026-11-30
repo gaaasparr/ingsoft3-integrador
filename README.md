@@ -5,6 +5,7 @@ Trabajo integrador de **Ingeniería del Software 3** (UCC).
 Una app chica, **Biblioteca** (libros y préstamos), con tests en tres niveles y un pipeline de CI/CD en **GitHub Actions**. El pipeline construye, testea, publica imágenes Docker en **Azure Container Registry** y despliega en **Azure App Service**, primero en QA y después en PROD con aprobación manual.
 
 Cada decisión, con sus alternativas y el porqué, está en **[decisiones.md](decisiones.md)**.
+Los 35 test cases (unitarios e integración), con su escenario, resultado esperado y la regla que cubren, están en **[TEST-CASES.md](TEST-CASES.md)**.
 
 ---
 
