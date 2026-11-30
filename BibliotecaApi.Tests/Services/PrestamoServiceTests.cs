@@ -114,7 +114,9 @@ public class PrestamoServiceTests
         await _service.PrestarAsync(1, "ana");
 
         // Assert
-        Assert.Equal(1, libro.Stock);
+        // DEMO (PR de práctica, NO mergear): espera 2 a propósito para que el test falle
+        // y ver que el pipeline aborta el build y los pasos siguientes.
+        Assert.Equal(2, libro.Stock);
         _libroRepo.Verify(r => r.UpdateAsync(It.Is<Libro>(l => l.Stock == 1)), Times.Once);
     }
 
